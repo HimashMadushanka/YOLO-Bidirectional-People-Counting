@@ -1,1 +1,10 @@
 data/videos/
+
+# Virtual environment
+.venv/
+
+# Notebook outputs
+notebook/outputs/
+
+# YOLO model weights
+notebook/yolov8n.pt
