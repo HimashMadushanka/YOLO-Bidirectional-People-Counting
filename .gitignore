@@ -1,10 +1,40 @@
-data/videos/
+# Python bytecode and test/tool caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# Virtual environment
+# Virtual environments and local environment settings
 .venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
 
-# Notebook outputs
+# Jupyter checkpoint files (keep notebooks themselves)
+.ipynb_checkpoints/
+
+# Local videos and generated results
+data/videos/
+outputs/
 notebook/outputs/
 
-# YOLO model weights
-notebook/yolov8n.pt
+# Downloaded or trained model weights
+*.pt
+*.onnx
+*.engine
+*.torchscript
+*.tflite
+*.pb
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
