@@ -4,14 +4,19 @@ import cv2
 import tempfile
 import time
 import pandas as pd
+import sys
 
 from pathlib import Path
 from ultralytics import YOLO
 
+# Streamlit may set app/ as the import root; add the project root so src is
+# importable regardless of the directory used to launch the app.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# -----------------------------
-# 1. PAGE CONFIGURATION
-# -----------------------------
+from src.counter import PeopleCounter
+
 
 st.set_page_config(
     page_title="AI People Counting",
@@ -20,77 +25,56 @@ st.set_page_config(
 )
 
 st.title("AI People Detection & Counting")
-st.write("YOLO + ByteTrack Bidirectional People Counting System")
+st.write("YOLO + ByteTrack + Improved Counting")
 
-
-# -----------------------------
-# 2. LOAD YOLO MODEL
-# -----------------------------
 
 @st.cache_resource
 def load_model():
-    # Keep the bundled weights as the first choice so startup does not depend
-    # on GitHub being reachable (the project stores them under notebook/).
-    weights = Path(__file__).resolve().parent.parent / "notebook" / "yolov8n.pt"
-    if weights.is_file():
-        return YOLO(str(weights))
-
-    try:
-        return YOLO("yolov8n.pt")
-    except Exception as exc:
-        raise RuntimeError(
-            "YOLO weights were not found locally and could not be downloaded. "
-            f"Place yolov8n.pt in {weights.parent} and restart the app."
-        ) from exc
+    return YOLO("yolov8n.pt")
 
 
 model = load_model()
-
-
-# -----------------------------
-# 3. VIDEO UPLOAD
-# -----------------------------
 
 uploaded_file = st.file_uploader(
     "Upload MP4 Video",
     type=["mp4"]
 )
 
-
-# -----------------------------
-# 4. COUNTING LINE SETTINGS
-# -----------------------------
-
 if uploaded_file:
 
     st.subheader("Counting Configuration")
 
     line_y = st.slider(
-        "Counting Line Y Coordinate",
+        "Counting Line Y",
         min_value=0,
         max_value=720,
         value=300
     )
 
     direction = st.selectbox(
-        "Select IN Direction",
-        ["Top to Bottom", "Bottom to Top"]
+        "IN Direction",
+        ["TOP_TO_BOTTOM", "BOTTOM_TO_TOP"]
     )
 
+    hysteresis = st.slider(
+        "Line Safety Distance",
+        5, 60, 25
+    )
 
-    # -----------------------------
-    # 5. PROCESS VIDEO
-    # -----------------------------
+    confirmation_frames = st.slider(
+        "Confirmation Frames",
+        2, 8, 3
+    )
 
     if st.button("Start Processing"):
 
         with tempfile.NamedTemporaryFile(
             delete=False,
             suffix=".mp4"
-        ) as temp_file:
+        ) as temp:
 
-            temp_file.write(uploaded_file.getvalue())
-            input_path = temp_file.name
+            temp.write(uploaded_file.getvalue())
+            input_path = temp.name
 
         cap = cv2.VideoCapture(input_path)
 
@@ -98,37 +82,41 @@ if uploaded_file:
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-        if not cap.isOpened() or fps <= 0 or width <= 0 or height <= 0:
-            st.error("Invalid or unsupported video.")
+        if (
+            not cap.isOpened()
+            or fps <= 0
+            or width <= 0
+            or height <= 0
+        ):
+            st.error("Invalid video file.")
             cap.release()
             Path(input_path).unlink(missing_ok=True)
             st.stop()
 
         if line_y >= height:
-            st.error("Counting line must be inside the video frame.")
+            st.error("Counting line is outside the video.")
             cap.release()
             Path(input_path).unlink(missing_ok=True)
             st.stop()
 
-        output_path = "outputs/processed_videos/web_output.mp4"
-
-        Path(output_path).parent.mkdir(
-            parents=True,
-            exist_ok=True
+        counter = PeopleCounter(
+            line_y=line_y,
+            hysteresis=hysteresis,
+            confirmation_frames=confirmation_frames,
+            entry_direction=direction
         )
 
+        output_folder = Path("outputs/processed_videos")
+        output_folder.mkdir(parents=True, exist_ok=True)
+
+        output_path = output_folder / "web_result.mp4"
+
         writer = cv2.VideoWriter(
-            output_path,
+            str(output_path),
             cv2.VideoWriter_fourcc(*"mp4v"),
             fps,
             (width, height)
         )
-
-        in_count = 0
-        out_count = 0
-
-        person_states = {}
-        counted_events = set()
 
         total_frames = int(
             cap.get(cv2.CAP_PROP_FRAME_COUNT)
@@ -137,177 +125,130 @@ if uploaded_file:
         progress = st.progress(0)
         status = st.empty()
 
-        start_time = time.time()
         frame_number = 0
+        start_time = time.time()
 
-        while cap.isOpened():
+        try:
 
-            success, frame = cap.read()
+            while cap.isOpened():
 
-            if not success:
-                break
+                success, frame = cap.read()
 
-            results = model.track(
-                frame,
-                persist=True,
-                tracker="bytetrack.yaml",
-                classes=[0],
-                conf=0.4,
-                verbose=False
-            )
+                if not success:
+                    break
 
-            result = results[0]
-
-            if result.boxes.id is not None:
-
-                boxes = result.boxes.xyxy.cpu().numpy()
-
-                track_ids = (
-                    result.boxes.id.int().cpu().tolist()
+                results = model.track(
+                    frame,
+                    persist=True,
+                    tracker="bytetrack.yaml",
+                    classes=[0],
+                    conf=0.4,
+                    verbose=False
                 )
 
-                for box, track_id in zip(boxes, track_ids):
+                result = results[0]
 
-                    x1, y1, x2, y2 = box
+                if result.boxes.id is not None:
 
-                    center_y = (y1 + y2) / 2
+                    boxes = result.boxes.xyxy.cpu().numpy()
+                    ids = result.boxes.id.int().cpu().tolist()
 
-                    current_side = (
-                        "ABOVE"
-                        if center_y < line_y
-                        else "BELOW"
-                    )
+                    for box, track_id in zip(boxes, ids):
 
-                    if track_id not in person_states:
+                        x1, y1, x2, y2 = box
 
-                        person_states[track_id] = current_side
-                        continue
+                        center_y = (y1 + y2) / 2
 
-                    previous_side = person_states[track_id]
-
-                    if previous_side != current_side:
-
-                        event = (
+                        counter.update(
                             track_id,
-                            previous_side,
-                            current_side
+                            center_y,
+                            frame_number
                         )
 
-                        if event not in counted_events:
+                annotated = result.plot()
 
-                            if direction == "Top to Bottom":
+                cv2.line(
+                    annotated,
+                    (0, line_y),
+                    (width, line_y),
+                    (0, 255, 0),
+                    3
+                )
 
-                                if previous_side == "ABOVE":
-                                    in_count += 1
-                                else:
-                                    out_count += 1
+                cv2.putText(
+                    annotated,
+                    f"IN: {counter.in_count}",
+                    (30, 50),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1,
+                    (0, 255, 0),
+                    2
+                )
 
-                            else:
+                cv2.putText(
+                    annotated,
+                    f"OUT: {counter.out_count}",
+                    (30, 100),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1,
+                    (0, 0, 255),
+                    2
+                )
 
-                                if previous_side == "BELOW":
-                                    in_count += 1
-                                else:
-                                    out_count += 1
+                writer.write(annotated)
 
-                            counted_events.add(event)
+                frame_number += 1
 
-                        person_states[track_id] = current_side
+                progress.progress(
+                    min(frame_number / max(total_frames, 1), 1.0)
+                )
 
-            annotated = result.plot()
+                status.write(
+                    f"Processing {frame_number}/{total_frames}"
+                )
 
-            cv2.line(
-                annotated,
-                (0, line_y),
-                (width, line_y),
-                (0, 255, 0),
-                3
-            )
+        finally:
 
-            cv2.putText(
-                annotated,
-                f"IN: {in_count}",
-                (30, 50),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1,
-                (0, 255, 0),
-                2
-            )
-
-            cv2.putText(
-                annotated,
-                f"OUT: {out_count}",
-                (30, 100),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                1,
-                (0, 0, 255),
-                2
-            )
-
-            writer.write(annotated)
-
-            frame_number += 1
-
-            progress.progress(
-                min(frame_number / max(total_frames, 1), 1.0)
-            )
-
-            status.write(
-                f"Processing frame {frame_number}/{total_frames}"
-            )
-
-        cap.release()
-        writer.release()
-
-        Path(input_path).unlink(missing_ok=True)
+            cap.release()
+            writer.release()
+            Path(input_path).unlink(missing_ok=True)
 
         processing_time = time.time() - start_time
 
-        # -----------------------------
-        # 6. DISPLAY RESULTS
-        # -----------------------------
+        if frame_number == 0:
+            st.error("No video frames were processed.")
+            st.stop()
 
-        st.success("Video processing completed!")
+        st.success("Processing completed!")
 
         col1, col2, col3 = st.columns(3)
 
-        col1.metric("IN Count", in_count)
-        col2.metric("OUT Count", out_count)
-        col3.metric(
-            "Processing Time",
-            f"{processing_time:.2f} sec"
-        )
+        col1.metric("IN", counter.in_count)
+        col2.metric("OUT", counter.out_count)
+        col3.metric("Time", f"{processing_time:.2f}s")
 
         st.subheader("Processed Video")
+        st.video(str(output_path))
 
-        st.video(output_path)
+        events_df = pd.DataFrame(counter.events)
+
+        st.subheader("Crossing Event Log")
+        st.dataframe(events_df)
+
+        st.download_button(
+            "Download Events CSV",
+            events_df.to_csv(index=False),
+            file_name="crossing_events.csv",
+            mime="text/csv"
+        )
 
         st.download_button(
             "Download Processed Video",
-            data=Path(output_path).read_bytes(),
+            output_path.read_bytes(),
             file_name="people_counting_result.mp4",
             mime="video/mp4"
         )
 
-        st.subheader("Counting Summary")
-
-        summary = pd.DataFrame([{
-            "IN": in_count,
-            "OUT": out_count,
-            "Total Crossings": in_count + out_count,
-            "Processing Time (seconds)": round(
-                processing_time, 2
-            )
-        }])
-
-        st.dataframe(summary, use_container_width=True)
-
-        st.download_button(
-            "Download Counting CSV",
-            data=summary.to_csv(index=False),
-            file_name="counting_summary.csv",
-            mime="text/csv"
-        )
-
 else:
 
-    st.info("Please upload an MP4 video to start.")
+    st.info("Upload an MP4 video to begin.")
