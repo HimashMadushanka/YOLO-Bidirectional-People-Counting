@@ -12,8 +12,47 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
-from src.counter import PeopleCounter
 from src.video_validator import validate_video
+
+
+class EdgeCounter:
+    """Count people entering and leaving through any frame edge."""
+
+    def __init__(self, edge_margin=45, missing_frames=30):
+        self.edge_margin = edge_margin
+        self.missing_frames = missing_frames
+        self.people = {}
+        self.in_count = 0
+        self.out_count = 0
+        self.events = []
+
+    def at_edge(self, x1, y1, x2, y2, width, height):
+        margin = self.edge_margin
+        return x1 <= margin or y1 <= margin or x2 >= width - margin or y2 >= height - margin
+
+    def update(self, track_id, box, frame_number, frame_shape):
+        height, width = frame_shape[:2]
+        x1, y1, x2, y2 = map(int, box)
+        state = self.people.get(track_id)
+        if state is None:
+            edge_entry = self.at_edge(x1, y1, x2, y2, width, height)
+            self.people[track_id] = {"box": (x1, y1, x2, y2), "last": frame_number}
+            if edge_entry:
+                self.in_count += 1
+                self.events.append({"Track_ID": track_id, "Frame": frame_number, "Direction": "IN"})
+            return
+        state.update(box=(x1, y1, x2, y2), last=frame_number)
+
+    def cleanup(self, active_ids, frame_number, frame_shape):
+        height, width = frame_shape[:2]
+        active = set(active_ids)
+        for track_id, state in list(self.people.items()):
+            if track_id in active or frame_number - state["last"] < self.missing_frames:
+                continue
+            if self.at_edge(*state["box"], width, height):
+                self.out_count += 1
+                self.events.append({"Track_ID": track_id, "Frame": state["last"], "Direction": "OUT"})
+            del self.people[track_id]
 
 st.set_page_config(page_title="People Counting System", page_icon="🚶", layout="wide")
 st.markdown("""
@@ -69,7 +108,7 @@ if st.button("Start Processing", type="primary"):
         if not MODEL_PATH.is_file():
             raise FileNotFoundError(f"YOLO weights not found: {MODEL_PATH}")
 
-        counter = PeopleCounter(edge_margin=edge_margin)
+        counter = EdgeCounter(edge_margin=edge_margin)
         model = YOLO(str(MODEL_PATH))  # fresh model/tracker session per processing run
         cap = cv2.VideoCapture(str(input_path))
         if not cap.isOpened():
@@ -101,7 +140,7 @@ if st.button("Start Processing", type="primary"):
                 active_ids = boxes_obj.id.int().cpu().tolist()
                 for box, track_id in zip(boxes, active_ids):
                     x1, y1, x2, y2 = map(int, box)
-                    counter.update(track_id, (y1 + y2) // 2, processed_frames, center_x=(x1 + x2) // 2, frame_shape=frame.shape)
+                    counter.update(track_id, (x1, y1, x2, y2), processed_frames, frame.shape)
                     cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
                     cv2.putText(frame, f"ID: {track_id}", (x1, max(20, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
             counter.cleanup(active_ids, processed_frames, frame.shape)
@@ -158,7 +197,4 @@ if st.button("Start Processing", type="primary"):
         if writer is not None:
             writer.release()
         input_path.unlink(missing_ok=True)
-
-
-
 

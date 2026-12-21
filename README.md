@@ -1,39 +1,45 @@
-﻿# People Detection, Tracking & Bidirectional Counting
+﻿# People Detection & Frame-Edge Entry/Exit Counting
 
-A Streamlit application that detects and tracks people in uploaded videos, then counts confirmed crossings of a configurable line as **IN** or **OUT**.
+A Streamlit app that detects and tracks people in uploaded videos, then estimates how many people enter or leave through the video frame edges.
 
 [Open the hosted app](https://countflow.streamlit.app/)
 
-## Features
+## What it does
 
-- Person detection with Ultralytics YOLO and tracking with ByteTrack
-- Adjustable counting line, entry direction, safety distance, and confirmation frames
-- Separate IN and OUT totals with a crossing event log
-- Annotated video preview and downloads for the processed video and event CSV
+- Detects people with Ultralytics YOLO and tracks them with ByteTrack.
+- Counts **IN** when a new tracked person is first detected in the configurable edge zone.
+- Counts **OUT** when a tracked person was last detected in the edge zone and then disappears for a short grace period.
+- Shows processing progress, totals, crossing events, and an annotated output video.
+- Provides downloads for the annotated video and event log as CSV.
 
-## How it works
+## Important counting behavior
 
-Upload an MP4, set the counting options, and start processing. YOLO detects people in each frame; ByteTrack assigns track IDs. A crossing is recorded when a tracked person moves beyond the line's hysteresis zone and stays on the new side for the configured number of observed frames. Each upload starts a fresh count.
+This app counts entry and exit at the boundaries of the camera frame. It does not count people who enter or leave an area inside the frame, and it does not use a virtual line. Set the edge zone wide enough to include detections near the image boundary.
 
-## Project structure
+Counts are estimates. Occlusion, missed detections, and ByteTrack ID changes can cause missed or duplicate events. Review the event log and annotated video when evaluating results.
+
+## Video limits
+
+- MP4 upload, up to 25 MB
+- Up to 15 seconds
+- Maximum resolution: 1280 × 720
+
+The `.mp4` extension alone does not guarantee a valid video; the app checks that OpenCV can open it and read valid video properties.
+
+## Project layout
 
 ```text
 .
 ├── app/
 │   └── app.py
 ├── src/
-│   └── counter.py
+│   ├── counter.py
+│   ├── video_validator.py
+│   └── bytetrack.yaml
+├── models/
+│   └── yolov8n.pt
 ├── notebook/
-│   ├── 01_Setup.ipynb
-│   ├── 02_Video_Processing.ipynb
-│   ├── 03_YOLO_Detection.ipynb
-│   ├── 04_Person_Tracking.ipynb
-│   ├── 05_IN_OUT_Counting.ipynb
-│   ├── 06_Full_Pipeline.ipynb
-│   ├── 07_Testing.ipynb
-│   ├── 10_Improve_Counting_Accuracy.ipynb
-│   ├── 11_Integrate_Improved_Counter.ipynb
-│   └── 12_Final_Validation.ipynb
+│   └── Jupyter notebooks
 ├── requirements.txt
 ├── runtime.txt
 └── .gitignore
@@ -59,23 +65,21 @@ Activate the environment:
 source .venv/bin/activate
 ```
 
-Install dependencies and launch:
+Install packages and start the app:
 
 ```bash
 pip install -r requirements.txt
 streamlit run app/app.py
 ```
 
-The app loads the included `models/yolov8n.pt` weights, so startup does not depend on downloading model files from GitHub.
+The YOLO weights are expected at `models/yolov8n.pt`. The model file must be included in the deployed repository.
 
-## Notes
+## Deployment
 
-Counting quality depends on video clarity, camera angle, occlusion, and tracking continuity. Place the line where people are visible and avoid areas where they overlap heavily. Review crossing events when accurate totals matter.
+Deploy the repository with Streamlit Community Cloud using `app/app.py` as the app entry point. Keep `requirements.txt`, `runtime.txt`, and `models/yolov8n.pt` in the repository so the runtime, packages, and model are available after deployment.
 
 ## Author
 
 **K. Himash Madushanka**  
 BSc (Hons) Data Science Undergraduate, Sabaragamuwa University of Sri Lanka  
 [GitHub](https://github.com/HimashMadushanka) · [Live app](https://countflow.streamlit.app/)
-
-
