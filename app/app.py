@@ -36,11 +36,15 @@ class EdgeCounter:
         state = self.people.get(track_id)
         if state is None:
             edge_entry = self.at_edge(x1, y1, x2, y2, width, height)
-            self.people[track_id] = {"box": (x1, y1, x2, y2), "last": frame_number}
+            status = "IN" if edge_entry else "UNKNOWN"
+            self.people[track_id] = {"box": (x1, y1, x2, y2), "last": frame_number, "status": status}
             if edge_entry:
                 self.in_count += 1
                 self.events.append({"Track_ID": track_id, "Frame": frame_number, "Direction": "IN"})
             return
+        edge_now = self.at_edge(x1, y1, x2, y2, width, height)
+        if edge_now and state["status"] == "UNKNOWN":
+            state["status"] = "OUT"
         state.update(box=(x1, y1, x2, y2), last=frame_number)
 
     def cleanup(self, active_ids, frame_number, frame_shape):
@@ -141,8 +145,10 @@ if st.button("Start Processing", type="primary"):
                 for box, track_id in zip(boxes, active_ids):
                     x1, y1, x2, y2 = map(int, box)
                     counter.update(track_id, (x1, y1, x2, y2), processed_frames, frame.shape)
-                    cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-                    cv2.putText(frame, f"ID: {track_id}", (x1, max(20, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                    status = counter.people[track_id]["status"]
+                    color = {"IN": (0, 200, 0), "OUT": (0, 0, 255), "UNKNOWN": (0, 215, 255)}[status]
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                    cv2.putText(frame, f"ID: {track_id} {status}", (x1, max(20, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
             counter.cleanup(active_ids, processed_frames, frame.shape)
             cv2.putText(frame, f"IN: {counter.in_count}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
             cv2.putText(frame, f"OUT: {counter.out_count}", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
