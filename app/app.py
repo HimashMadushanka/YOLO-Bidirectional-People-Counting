@@ -1,254 +1,164 @@
-
-import streamlit as st
-import cv2
+﻿import sys
 import tempfile
 import time
-import pandas as pd
-import sys
-
 from pathlib import Path
+
+import cv2
+import pandas as pd
+import streamlit as st
 from ultralytics import YOLO
 
-# Streamlit may set app/ as the import root; add the project root so src is
-# importable regardless of the directory used to launch the app.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+if str(PROJECT_DIR) not in sys.path:
+    sys.path.insert(0, str(PROJECT_DIR))
 
 from src.counter import PeopleCounter
+from src.video_validator import validate_video
 
+st.set_page_config(page_title="People Counting System", page_icon="🚶", layout="wide")
+st.markdown("""
+<style>
+.main-title {font-size: 32px; font-weight: 700; color: #2563EB;}
+.subtitle {font-size: 15px; color: #64748b;}
+</style>
+""", unsafe_allow_html=True)
+st.markdown('<div class="main-title">People Counting System</div>', unsafe_allow_html=True)
+st.markdown('<div class="subtitle">AI-Based People Detection, Tracking & Bidirectional Counting</div>', unsafe_allow_html=True)
+st.divider()
 
-st.set_page_config(
-    page_title="AI People Counting",
-    page_icon="👥",
-    layout="wide"
-)
+MODEL_PATH = PROJECT_DIR / "models" / "yolov8n.pt"
+if not MODEL_PATH.is_file():
+    MODEL_PATH = PROJECT_DIR / "notebook" / "yolov8n.pt"
 
-st.title("AI People Detection & Counting")
-st.write("YOLO + ByteTrack + Improved Counting")
+uploaded_file = st.file_uploader("Upload an MP4 video (maximum 25 MB)", type=["mp4"])
+if uploaded_file is None:
+    st.info("Upload an MP4 video to configure and start counting.")
+    st.stop()
 
+video_bytes = uploaded_file.getvalue()
+with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as temp_input:
+    temp_input.write(video_bytes)
+    input_path = Path(temp_input.name)
 
-@st.cache_resource
-def load_model():
-    return YOLO("yolov8n.pt")
+valid, video_info = validate_video(input_path)
+if not valid:
+    st.error(video_info)
+    input_path.unlink(missing_ok=True)
+    st.stop()
 
+width = video_info["width"]
+height = video_info["height"]
+fps = video_info["fps"]
+frame_count = video_info["frames"]
+duration = video_info["duration"]
+st.success("Video validation successful!")
+info_cols = st.columns(3)
+info_cols[0].metric("Resolution", f"{width} × {height}")
+info_cols[1].metric("Duration", f"{duration:.2f} sec")
+info_cols[2].metric("File size", f"{video_info['size_mb']:.2f} MB")
 
-model = load_model()
+st.subheader("Counting Settings")
+st.caption("IN counts a person first detected entering at any frame edge. OUT counts a person who reaches a frame edge and then leaves the view.")
+edge_margin = st.slider("Frame-edge zone (pixels)", 15, 100, 45)
 
-uploaded_file = st.file_uploader(
-    "Upload MP4 Video",
-    type=["mp4"]
-)
+if st.button("Start Processing", type="primary"):
+    output_path = None
+    cap = None
+    writer = None
+    try:
+        if not MODEL_PATH.is_file():
+            raise FileNotFoundError(f"YOLO weights not found: {MODEL_PATH}")
 
-if uploaded_file:
+        counter = PeopleCounter(edge_margin=edge_margin)
+        model = YOLO(str(MODEL_PATH))  # fresh model/tracker session per processing run
+        cap = cv2.VideoCapture(str(input_path))
+        if not cap.isOpened():
+            raise RuntimeError("Unable to reopen the validated video for processing.")
 
-    st.subheader("Counting Configuration")
-
-    line_y = st.slider(
-        "Counting Line Y",
-        min_value=0,
-        max_value=720,
-        value=300
-    )
-
-    direction = st.selectbox(
-        "IN Direction",
-        ["TOP_TO_BOTTOM", "BOTTOM_TO_TOP"]
-    )
-
-    hysteresis = st.slider(
-        "Line Safety Distance",
-        5, 60, 25
-    )
-
-    confirmation_frames = st.slider(
-        "Confirmation Frames",
-        2, 8, 3
-    )
-
-    if st.button("Start Processing"):
-
-        with tempfile.NamedTemporaryFile(
-            delete=False,
-            suffix=".mp4"
-        ) as temp:
-
-            temp.write(uploaded_file.getvalue())
-            input_path = temp.name
-
-        cap = cv2.VideoCapture(input_path)
-
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
-        if (
-            not cap.isOpened()
-            or fps <= 0
-            or width <= 0
-            or height <= 0
-        ):
-            st.error("Invalid video file.")
-            cap.release()
-            Path(input_path).unlink(missing_ok=True)
-            st.stop()
-
-        if line_y >= height:
-            st.error("Counting line is outside the video.")
-            cap.release()
-            Path(input_path).unlink(missing_ok=True)
-            st.stop()
-
-        counter = PeopleCounter(
-            line_y=line_y,
-            hysteresis=hysteresis,
-            confirmation_frames=confirmation_frames,
-            entry_direction=direction
-        )
-
-        output_folder = Path("outputs/processed_videos")
-        output_folder.mkdir(parents=True, exist_ok=True)
-
-        output_path = output_folder / "web_result.mp4"
-
-        writer = cv2.VideoWriter(
-            str(output_path),
-            cv2.VideoWriter_fourcc(*"mp4v"),
-            fps,
-            (width, height)
-        )
-
-        total_frames = int(
-            cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        )
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as temp_output:
+            output_path = Path(temp_output.name)
+        writer = cv2.VideoWriter(str(output_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+        if not writer.isOpened():
+            raise RuntimeError("Could not create the annotated output video.")
 
         progress = st.progress(0)
-        status = st.empty()
-
-        frame_number = 0
+        status_text = st.empty()
+        status_text.info("Preparing video processing...")
         start_time = time.time()
+        processed_frames = 0
 
-        try:
+        while True:
+            success, frame = cap.read()
+            if not success:
+                break
+            processed_frames += 1
+            results = model.track(frame, persist=True, tracker=str(PROJECT_DIR / "src" / "bytetrack.yaml"), classes=[0], conf=0.2, verbose=False)
+            result = results[0]
+            active_ids = []
+            boxes_obj = result.boxes
+            if boxes_obj is not None and boxes_obj.id is not None:
+                boxes = boxes_obj.xyxy.cpu().numpy()
+                active_ids = boxes_obj.id.int().cpu().tolist()
+                for box, track_id in zip(boxes, active_ids):
+                    x1, y1, x2, y2 = map(int, box)
+                    counter.update(track_id, (y1 + y2) // 2, processed_frames, center_x=(x1 + x2) // 2, frame_shape=frame.shape)
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                    cv2.putText(frame, f"ID: {track_id}", (x1, max(20, y1 - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            counter.cleanup(active_ids, processed_frames, frame.shape)
+            cv2.putText(frame, f"IN: {counter.in_count}", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+            cv2.putText(frame, f"OUT: {counter.out_count}", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+            writer.write(frame)
+            progress.progress(min(processed_frames / frame_count, 1.0))
+            status_text.info(f"Processing: {processed_frames}/{frame_count} frames")
 
-            while cap.isOpened():
+        if processed_frames == 0:
+            raise RuntimeError("No video frames were processed.")
 
-                success, frame = cap.read()
+        # Finalize the MP4 container before Streamlit reads or serves it.
+        # The moov/index atom is often written only when VideoWriter is closed.
+        cap.release()
+        cap = None
+        writer.release()
+        writer = None
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise RuntimeError("The output video is empty or could not be finalized.")
 
-                if not success:
-                    break
-
-                results = model.track(
-                    frame,
-                    persist=True,
-                    tracker="bytetrack.yaml",
-                    classes=[0],
-                    conf=0.4,
-                    verbose=False
-                )
-
-                result = results[0]
-
-                if result.boxes.id is not None:
-
-                    boxes = result.boxes.xyxy.cpu().numpy()
-                    ids = result.boxes.id.int().cpu().tolist()
-
-                    for box, track_id in zip(boxes, ids):
-
-                        x1, y1, x2, y2 = box
-
-                        center_y = (y1 + y2) / 2
-
-                        counter.update(
-                            track_id,
-                            center_y,
-                            frame_number
-                        )
-
-                annotated = result.plot()
-
-                cv2.line(
-                    annotated,
-                    (0, line_y),
-                    (width, line_y),
-                    (0, 255, 0),
-                    3
-                )
-
-                cv2.putText(
-                    annotated,
-                    f"IN: {counter.in_count}",
-                    (30, 50),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    1,
-                    (0, 255, 0),
-                    2
-                )
-
-                cv2.putText(
-                    annotated,
-                    f"OUT: {counter.out_count}",
-                    (30, 100),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    1,
-                    (0, 0, 255),
-                    2
-                )
-
-                writer.write(annotated)
-
-                frame_number += 1
-
-                progress.progress(
-                    min(frame_number / max(total_frames, 1), 1.0)
-                )
-
-                status.write(
-                    f"Processing {frame_number}/{total_frames}"
-                )
-
-        finally:
-
-            cap.release()
-            writer.release()
-            Path(input_path).unlink(missing_ok=True)
-
+        progress.progress(1.0)
+        status_text.success("Video processing completed successfully!")
         processing_time = time.time() - start_time
 
-        if frame_number == 0:
-            st.error("No video frames were processed.")
-            st.stop()
+        st.subheader("Counting Results")
+        result_cols = st.columns(3)
+        result_cols[0].metric("TOTAL IN", counter.in_count, delta="Entry crossings")
+        result_cols[1].metric("TOTAL OUT", counter.out_count, delta="Exit crossings")
+        result_cols[2].metric("TOTAL CROSSINGS", counter.in_count + counter.out_count)
+        st.caption(f"Processing time: {processing_time:.2f} sec")
 
-        st.success("Processing completed!")
+        st.subheader("Crossing Event History")
+        if counter.events:
+            event_df = pd.DataFrame(counter.events)
+            st.dataframe(event_df, use_container_width=True, hide_index=True)
+            st.download_button("Download events CSV", event_df.to_csv(index=False), "crossing_events.csv", "text/csv")
+        else:
+            st.info("No confirmed crossing events found.")
 
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric("IN", counter.in_count)
-        col2.metric("OUT", counter.out_count)
-        col3.metric("Time", f"{processing_time:.2f}s")
-
-        st.subheader("Processed Video")
+        st.subheader("Annotated Video")
         st.video(str(output_path))
+        st.download_button("Download annotated video", output_path.read_bytes(), "people_counting_result.mp4", "video/mp4")
 
-        events_df = pd.DataFrame(counter.events)
+    except FileNotFoundError as error:
+        st.error(f"Required file missing: {error}")
+    except RuntimeError as error:
+        st.error(f"Processing error: {error}")
+    except Exception as error:
+        st.error(f"Unexpected error: {error}")
+    finally:
+        if cap is not None:
+            cap.release()
+        if writer is not None:
+            writer.release()
+        input_path.unlink(missing_ok=True)
 
-        st.subheader("Crossing Event Log")
-        st.dataframe(events_df)
 
-        st.download_button(
-            "Download Events CSV",
-            events_df.to_csv(index=False),
-            file_name="crossing_events.csv",
-            mime="text/csv"
-        )
 
-        st.download_button(
-            "Download Processed Video",
-            output_path.read_bytes(),
-            file_name="people_counting_result.mp4",
-            mime="video/mp4"
-        )
 
-else:
-
-    st.info("Upload an MP4 video to begin.")

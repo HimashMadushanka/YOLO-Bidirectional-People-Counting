@@ -38,3 +38,6 @@ Thumbs.db
 *.swp
 *.swo
 .vscode/
+
+# Keep the application model available to deployments
+!models/yolov8n.pt

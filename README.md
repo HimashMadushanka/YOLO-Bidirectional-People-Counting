@@ -66,7 +66,7 @@ pip install -r requirements.txt
 streamlit run app/app.py
 ```
 
-The app uses `yolov8n.pt`. Place the weights file in the project root or ensure Ultralytics can download it on first run.
+The app loads the included `models/yolov8n.pt` weights, so startup does not depend on downloading model files from GitHub.
 
 ## Notes
 
@@ -77,3 +77,5 @@ Counting quality depends on video clarity, camera angle, occlusion, and tracking
 **K. Himash Madushanka**  
 BSc (Hons) Data Science Undergraduate, Sabaragamuwa University of Sri Lanka  
 [GitHub](https://github.com/HimashMadushanka) · [Live app](https://countflow.streamlit.app/)
+
+
