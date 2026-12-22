@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -12,51 +12,8 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from src.counter import EdgeCounter
 from src.video_validator import validate_video
-
-
-class EdgeCounter:
-    """Count people entering and leaving through any frame edge."""
-
-    def __init__(self, edge_margin=45, missing_frames=30):
-        self.edge_margin = edge_margin
-        self.missing_frames = missing_frames
-        self.people = {}
-        self.in_count = 0
-        self.out_count = 0
-        self.events = []
-
-    def at_edge(self, x1, y1, x2, y2, width, height):
-        margin = self.edge_margin
-        return x1 <= margin or y1 <= margin or x2 >= width - margin or y2 >= height - margin
-
-    def update(self, track_id, box, frame_number, frame_shape):
-        height, width = frame_shape[:2]
-        x1, y1, x2, y2 = map(int, box)
-        state = self.people.get(track_id)
-        if state is None:
-            edge_entry = self.at_edge(x1, y1, x2, y2, width, height)
-            status = "IN" if edge_entry else "UNKNOWN"
-            self.people[track_id] = {"box": (x1, y1, x2, y2), "last": frame_number, "status": status}
-            if edge_entry:
-                self.in_count += 1
-                self.events.append({"Track_ID": track_id, "Frame": frame_number, "Direction": "IN"})
-            return
-        edge_now = self.at_edge(x1, y1, x2, y2, width, height)
-        if edge_now and state["status"] == "UNKNOWN":
-            state["status"] = "OUT"
-        state.update(box=(x1, y1, x2, y2), last=frame_number)
-
-    def cleanup(self, active_ids, frame_number, frame_shape):
-        height, width = frame_shape[:2]
-        active = set(active_ids)
-        for track_id, state in list(self.people.items()):
-            if track_id in active or frame_number - state["last"] < self.missing_frames:
-                continue
-            if self.at_edge(*state["box"], width, height):
-                self.out_count += 1
-                self.events.append({"Track_ID": track_id, "Frame": state["last"], "Direction": "OUT"})
-            del self.people[track_id]
 
 st.set_page_config(page_title="People Counting System", page_icon="🚶", layout="wide")
 st.markdown("""
@@ -135,7 +92,15 @@ if st.button("Start Processing", type="primary"):
             if not success:
                 break
             processed_frames += 1
-            results = model.track(frame, persist=True, tracker=str(PROJECT_DIR / "src" / "bytetrack.yaml"), classes=[0], conf=0.2, verbose=False)
+            results = model.track(
+                frame,
+                persist=True,
+                tracker=str(PROJECT_DIR / "src" / "bytetrack.yaml"),
+                classes=[0],
+                conf=0.2,
+                imgsz=960,
+                verbose=False,
+            )
             result = results[0]
             active_ids = []
             boxes_obj = result.boxes
@@ -203,4 +168,6 @@ if st.button("Start Processing", type="primary"):
         if writer is not None:
             writer.release()
         input_path.unlink(missing_ok=True)
+        if output_path is not None:
+            output_path.unlink(missing_ok=True)
 

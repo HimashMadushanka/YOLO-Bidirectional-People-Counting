@@ -25,16 +25,16 @@ def validate_video(video_path):
 
     # Open video
     cap = cv2.VideoCapture(str(video_path))
+    try:
+        if not cap.isOpened():
+            return False, "Cannot open video file."
 
-    if not cap.isOpened():
-        return False, "Cannot open video file."
-
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-
-    cap.release()
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    finally:
+        cap.release()
 
     if fps <= 0 or frames <= 0:
         return False, "Invalid video properties."
