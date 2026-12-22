@@ -1,47 +1,57 @@
-﻿# People Detection & Frame-Edge Counting
+﻿# People Detection & Door-Zone Counting
 
-A video analytics application that detects and tracks people, then estimates entries and exits at the boundaries of the camera frame.
+A Streamlit computer-vision app that detects and tracks people, then estimates entry and exit movements through configured doorway zones.
 
-<p align="center">
-  <a href="https://countflow.streamlit.app/">Launch the live application</a>
-  &nbsp; | &nbsp;
-  <a href="https://github.com/HimashMadushanka/YOLO-Bidirectional-People-Counting">View source on GitHub</a>
-</p>
-
-## Overview
-
-Upload a short MP4 video and the application uses **YOLOv8n** to detect people and **ByteTrack** to maintain track IDs. It displays processing progress, entry and exit totals, an event log, and an annotated video that can be downloaded.
+**Live app:** [countflow.streamlit.app](https://countflow.streamlit.app/)
+**Source repository:** [GitHub](https://github.com/HimashMadushanka/YOLO-Bidirectional-People-Counting)
 
 ## Features
 
-- Person detection and tracking with Ultralytics YOLO and ByteTrack
-- Configurable frame-edge zone for entry and exit estimates
-- Annotated detections: **green** for IN, **red** for OUT, **yellow** when direction is undetermined
-- IN/OUT totals and downloadable CSV event history
-- Annotated video preview and MP4 download
-- Fresh counter and tracker state for each processing run
+- Person detection with Ultralytics YOLOv8n and tracking with ByteTrack
+- Two adjustable rectangular door zones with independent movement axes and interior sides
+- Directional IN/OUT events after a tracked person crosses a full zone
+- Green, red, and yellow person boxes for IN, OUT, and not-yet-classified tracks
+- Processing progress, totals, event history, annotated-video preview, and downloads
+- New counter and tracker state for each processing run
 
-## Counting method
+## How counting works
 
-This version uses the **video frame edges** as the entry and exit boundary; it does not use a counting line. A newly detected track inside the edge zone is counted as **IN**. A track last seen in that zone and then missing for a grace period is counted as **OUT**.
+The app uses rectangular doorway zones rather than a drawn counting line or frame-edge disappearance. Each zone has a movement axis and an interior side. A person must be tracked on one side of the zone and then confirmed on the other side. Movement toward the configured interior side counts as **IN**; movement away counts as **OUT**.
 
-These totals estimate movement into and out of the camera view. They do not automatically represent entry into or exit from a real-world building unless the camera is positioned so the frame boundary matches that doorway. People already in view when a clip starts are not necessarily counted as new entries. Occlusion, missed detections, and tracker ID changes can cause missed or duplicate events. Review the annotated video and event CSV against manually checked counts when evaluating accuracy.
+Place each zone over an actual doorway or passage, including the full path people use. For cameras with more than two entrances, or doors with different directions, adapt the zones for that camera. The default positions are starting points and must be checked against the uploaded video preview.
+
+Counts are estimates. Occlusion, missed detections, small or distant people, and track ID switches can cause missed or duplicate events. The app cannot guarantee 100% accuracy. Compare the event CSV and annotated video with manually verified counts before relying on totals.
 
 ## Video requirements
 
 | Requirement | Limit |
 |---|---:|
-| File type | MP4 upload |
+| Upload format | MP4 |
 | File size | 25 MB maximum |
 | Duration | 15 seconds maximum |
 | Resolution | 1280 × 720 maximum |
 
-The file extension alone does not establish that a video is valid. The app checks that OpenCV can open the file and read valid video properties.
+OpenCV must be able to open the file and read valid frame properties; an `.mp4` extension alone is not sufficient.
 
+## Project structure
 
-## Installation and local use
+```text
+.
+├── app/app.py                 # Streamlit interface and processing pipeline
+├── src/
+│   ├── counter.py             # Door-zone counting logic
+│   ├── video_validator.py     # Video validation
+│   └── bytetrack.yaml         # Tracker configuration
+├── models/yolov8n.pt          # Pretrained detector weights
+├── notebook/                  # Development notebooks
+├── requirements.txt
+├── runtime.txt
+└── .gitignore
+```
 
-**Requirements:** Python 3.13 and pip.
+## Run locally
+
+Requires Python 3.13 and pip.
 
 ```bash
 git clone https://github.com/HimashMadushanka/YOLO-Bidirectional-People-Counting.git
@@ -49,7 +59,7 @@ cd YOLO-Bidirectional-People-Counting
 python -m venv .venv
 ```
 
-Activate the environment and install the packages:
+Activate and install:
 
 ```bash
 # Windows PowerShell
@@ -59,31 +69,36 @@ Activate the environment and install the packages:
 source .venv/bin/activate
 
 pip install -r requirements.txt
-```
-
-Run the application:
-
-```bash
 streamlit run app/app.py
 ```
 
-The model file must be available at `models/yolov8n.pt`. Keep it in the deployed repository so the app does not depend on downloading weights at startup.
+Keep `models/yolov8n.pt` in the deployed repository. The app loads this local file and does not need to download model weights at startup.
 
-## Deployment
+## Deploy
 
-For Streamlit Community Cloud, connect the GitHub repository and choose `app/app.py` as the app entry point. Commit and push the current source, `requirements.txt`, `runtime.txt`, and `models/yolov8n.pt` before deployment or rebooting the app.
+For Streamlit Community Cloud, select this repository and set `app/app.py` as the entry point. Commit and push the app, counter, validator, tracker configuration, model weights, `requirements.txt`, and `runtime.txt` before deploying or rebooting.
 
+## Testing report
+
+Fill expected counts only after manually reviewing each original clip. Fill actual counts from a particular run and compare its event CSV with the clip. Do not present unverified values as results.
+
+| Video | Expected IN | Actual IN | Expected OUT | Actual OUT | Notes |
+|---|---:|---:|---:|---:|---|
+| Video 1 | Pending verification | Pending verification | Pending verification | Pending verification | Audit video and CSV |
+| Video 2 | Pending verification | Pending verification | Pending verification | Pending verification | Audit video and CSV |
+
+Recommended checks include valid and invalid uploads, each file limit, fresh counts on consecutive runs, playable output video, and agreement between dashboard totals and CSV events.
 
 ## Technologies
 
-Python · Streamlit · Ultralytics YOLO · ByteTrack · OpenCV · NumPy · pandas · Jupyter Notebook
+Python, Streamlit, Ultralytics YOLO, ByteTrack, OpenCV, NumPy, pandas, and Jupyter Notebook.
 
-## AI tools and external resources
+## AI tools disclosure
 
-ChatGPT was used for coding guidance, debugging, and documentation drafting. The application uses pretrained YOLOv8n weights and the ByteTrack tracking method; no custom model training is claimed. Review and attribute external packages, pretrained weights, and any reused code according to their licenses and applicable course requirements.
+ChatGPT was used for coding assistance, debugging, and documentation drafting. The project uses pretrained YOLOv8n weights and the ByteTrack method; no custom model training is claimed. Review and attribute external packages, model weights, and reused code according to their licenses and course requirements.
 
 ## Author
 
-**K. Himash Madushanka**  
-BSc (Hons) Data Science Undergraduate, Sabaragamuwa University of Sri Lanka  
+**K. Himash Madushanka**
+BSc (Hons) Data Science Undergraduate, Sabaragamuwa University of Sri Lanka
 [GitHub profile](https://github.com/HimashMadushanka)
